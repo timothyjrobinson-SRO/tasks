@@ -1,12 +1,12 @@
 /* Task hopper service worker: opens the app with no signal.
    Online, the newest version is always fetched first; offline, the saved copy is used.
    Your tasks and photos are not handled here (the app keeps those itself). */
-const CACHE = 'task-hopper-v1';
-const SHELL = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
+const CACHE = 'task-hopper-v2';
+const SHELL = ['./', './manifest.webmanifest?v=2', './icon-192.png?v=2', './icon-512.png?v=2', './apple-touch-icon.png?v=2'];
 const FONTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
