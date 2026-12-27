@@ -179,6 +179,22 @@ label.f>:is(input,select,textarea):focus{outline:none;border-color:var(--pink);b
 a{color:var(--pink-d)}
 .view{background:#0d0e14;z-index:40;flex-direction:column;align-items:stretch}
 .view .strip{flex:1;min-height:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+.stat .sectabs{margin:0 -24px;padding:0 22px}
+.per{display:flex;align-items:center;margin:14px -10px 0}.per h3{flex:1;text-align:center;font-size:17px}.per .ib:disabled{opacity:.25;cursor:default}
+.hero{text-align:center;margin:10px 0 0}.hero b{display:block;font:600 52px/1.1 'Lexend',sans-serif}.hero span{color:var(--mute);font-size:15px}
+.read{min-height:24px;margin:18px 0 6px;text-align:center;font-size:15px;color:var(--mute)}.read b{color:var(--ink)}
+.bars{display:flex;border-bottom:1px solid var(--line);height:170px}
+.bars button{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;padding:0 1px;border-radius:6px 6px 0 0}
+.bars button:hover,.bars button.on{background:var(--tint)}.bars button:focus-visible{outline-offset:-2px}
+.bars i{display:block;width:100%;max-width:26px;background:var(--pink);border-radius:4px 4px 0 0}
+.bars .on i{background:var(--pink-d)}
+.xax{display:flex;font-size:13px;color:var(--mute);padding-top:6px}.xax span{flex:1;text-align:center;white-space:nowrap}.xax .now{color:var(--ink);font-weight:700}
+.xax.m span{display:flex;justify-content:center;overflow:visible}
+.brk{display:grid;grid-template-columns:minmax(80px,auto) 1fr 32px;gap:12px 14px;align-items:center;font-size:15px}
+.brk .nm{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brk .tr{height:14px}.brk .tr i{display:block;height:100%;min-width:4px;border-radius:0 4px 4px 0;background:var(--c,#5d6275)}
+.brk .num{text-align:right;font-size:14px}
+.stat h3.h{font-size:16px;margin:32px 0 14px}
 .view{bottom:var(--vvb)}
 .view .strip>div{flex:0 0 100%;scroll-snap-align:center;scroll-snap-stop:always;display:flex;flex-direction:column;min-height:0;height:100%}
 .view .frame{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:0 4px}
@@ -203,6 +219,7 @@ a{color:var(--pink-d)}
     <h1>Tasks</h1>
     <button class="ib" id="syncBtn" data-act="syncTap"></button>
     <button class="ib" data-act="search" aria-label="Search"><svg class="i"><use href="#search"/></svg></button>
+    <button class="ib" data-act="stats" aria-label="Stats"><svg class="i"><use href="#chart"/></svg></button>
     <button class="ib" data-act="settings" aria-label="Settings"><svg class="i"><use href="#gear"/></svg></button>
   </header>
   <div class="search" id="searchBar" hidden><input id="q" type="search" placeholder="Search tasks, notes and captions" aria-label="Search tasks, notes and captions" autocomplete="off"></div>
@@ -229,6 +246,7 @@ a{color:var(--pink-d)}
   <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path d="M4 20h16M7 16.500v-5M12 16.500V5M17 16.500V9"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M16 16l4.500 4.500"/></symbol>
   <symbol id="gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></symbol>
   <symbol id="flag" viewBox="0 0 24 24"><path d="M6 21V4h11.500l-2.500 4 2.500 4H6"/></symbol>
@@ -662,6 +680,7 @@ function render() {
     colTab();
   }
   m.dataset.v = v;
+  drawStats();
   hydrate();
 }
 function empty() {
@@ -883,6 +902,50 @@ function openViewer(id, i) {
   ps.forEach(async p => { try { const r = await fetchPhoto(p), im = $(`img[data-full="${CSS.escape(p)}"]`, el); if (r && im) im.src = r.full; } catch (e) { toast('That photo will load when you are back online'); } });
 }
 
+// ---------- Stats ----------
+let stat = { by: 'week', at: today(), pick: '' };
+/** The local day a task was completed. Tasks marked done by hand in the Sheet use their last edit. */
+function doneDay(t) {
+  const v = t.completed || t.updated || t.created;
+  if (isDate(v)) return v;
+  const d = new Date(v);
+  return v && !isNaN(d) ? iso(d) : '';
+}
+/** First day of the week (Sunday), month or year that holds a day, moved by n periods. */
+function period(by, d, n) {
+  const x = day(d), k = n || 0;
+  if (by === 'week') return plus(d, -x.getDay() + 7 * k);
+  return iso(by === 'month' ? new Date(x.getFullYear(), x.getMonth() + k, 1) : new Date(x.getFullYear() + k, 0, 1));
+}
+function openStats() {
+  stat = { by: stat.by, at: today(), pick: '' };
+  openLayer('stats', sheet('Completed tasks', '<div class="sbody stat" id="statBody"></div>', '', 'tall'));
+  drawStats();
+}
+function drawStats() {
+  const el = $('#statBody'); if (!el) return;
+  const { by } = stat, start = period(by, stat.at), end = period(by, stat.at, 1), prev = period(by, stat.at, -1), t0 = today(), current = t0 >= start && t0 < end;
+  const done = all().filter(isDone).map(t => ({ ...t, d: doneDay(t) })).filter(t => t.d);
+  const inside = done.filter(t => t.d >= start && t.d < end), before = done.filter(t => t.d >= prev && t.d < start).length;
+  const slots = [];
+  if (by === 'year') for (let m = 0; m < 12; m++) { const d = start.slice(0, 5) + pad(m + 1) + '-01'; slots.push({ k: d.slice(0, 7), x: fmt(d, { month: 'narrow' }), name: fmt(d, { month: 'long', year: 'numeric' }), now: t0.startsWith(d.slice(0, 7)) }); }
+  else for (let d = start, i = 1; d < end; d = plus(d, 1), i++) slots.push({ k: d, x: by === 'week' ? fmt(d, { weekday: 'short' }).replace('.', '') : (i === 1 || i % 7 === 1 ? i : ''), name: fmt(d, { weekday: 'long', month: 'long', day: 'numeric' }), now: d === t0 });
+  slots.forEach(s => { s.n = inside.filter(t => t.d.startsWith(s.k)).length; });
+  const max = Math.max(1, ...slots.map(s => s.n)), pickd = slots.find(s => s.k === stat.pick), best = slots.reduce((a, b) => b.n > a.n ? b : a);
+  const title = by === 'week' ? `${fmt(start, { month: 'short', day: 'numeric' })} to ${fmt(plus(end, -1), { month: 'short', day: 'numeric' })}` : fmt(start, by === 'month' ? { month: 'long', year: 'numeric' } : { year: 'numeric' });
+  const rows = list => { const top = Math.max(...list.map(x => x.n)); return `<div class="brk">${list.map(x => `<span class="nm">${esc(x.name)}</span><span class="tr"><i style="width:${x.n / top * 100}%;${x.c ? cv(x.c) : ''}"></i></span><span class="num">${x.n}</span>`).join('')}</div>`; };
+  const bc = [...cats(), { id: '', name: 'No category' }].map(c => ({ name: c.name, c: c.id ? c : null, n: inside.filter(t => t.category === c.id).length })).filter(x => x.n).sort((a, b) => b.n - a.n);
+  const bs = [...SIZES, ['', 'No size']].map(([k, n]) => ({ name: n, n: inside.filter(t => t.size === k).length })).filter(x => x.n);
+  el.innerHTML = `<div class="sectabs" role="tablist" aria-label="Period">${[['week', 'Week'], ['month', 'Month'], ['year', 'Year']].map(([k, n]) => `<button role="tab" data-act="statBy" data-k="${k}" class="${by === k ? 'active' : ''}" aria-selected="${by === k}">${n}</button>`).join('')}</div>
+  <div class="per"><button class="ib" data-act="statGo" data-n="-1" aria-label="Previous ${by}">${ico('left')}</button><h3>${esc(title)}</h3><button class="ib" data-act="statGo" data-n="1" aria-label="Next ${by}"${current ? ' disabled' : ''}>${ico('right')}</button></div>
+  <p class="hero"><b>${inside.length}</b><span>completed${current ? ` this ${by} so far` : ''}<br>${current ? 'Last ' + by : 'The ' + by + ' before'}: ${before}</span></p>
+  <div class="read" aria-live="polite">${pickd ? `${esc(pickd.name)}: <b>${pickd.n}</b>` : inside.length ? (slots.filter(s => s.n === best.n).length > 1 ? `Most in a ${by === 'year' ? 'month' : 'day'}: <b>${best.n}</b>` : `Busiest: ${esc(best.name)}, <b>${best.n}</b>`) : `Nothing completed ${current ? `this ${by} yet` : `that ${by}`}`}</div>
+  <div class="bars">${slots.map(s => `<button data-act="statPick" data-k="${s.k}" class="${s.k === stat.pick ? 'on' : ''}" aria-label="${esc(s.name)}: ${s.n} completed" title="${esc(s.name)}: ${s.n}">${s.n && by !== 'month' ? `<span class="num">${s.n}</span>` : ''}${s.n ? `<i style="height:${s.n / max * 140}px"></i>` : ''}</button>`).join('')}</div>
+  <div class="xax${by === 'month' ? ' m' : ''}" aria-hidden="true">${slots.map(s => `<span class="${s.now ? 'now' : ''}">${s.x}</span>`).join('')}</div>
+  ${bc.length ? `<h3 class="h">By category</h3>${rows(bc)}` : ''}${bs.some(x => x.name !== 'No size') ? `<h3 class="h">By size</h3>${rows(bs)}` : ''}
+  <p style="margin:32px 0 0;color:var(--mute);font-size:15px">${done.length} completed in total. Deleted tasks aren't counted.</p>`;
+}
+
 // ---------- Settings ----------
 let install = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; drawInstall(); });
@@ -969,6 +1032,10 @@ const acts = {
   month: b => { const [y, m] = calMonth.split('-').map(Number), d = new Date(y, m - 1 + +b.dataset.n, 1); calMonth = iso(d).slice(0, 7); calDay = calMonth === today().slice(0, 7) ? today() : iso(d); render(); },
   calToday: () => { calDay = today(); calMonth = calDay.slice(0, 7); render(); },
   settings: () => openSettings(),
+  stats: () => openStats(),
+  statBy: b => { stat = { by: b.dataset.k, at: today(), pick: '' }; drawStats(); $('#statBody .active').focus({ preventScroll: true }); },
+  statGo: b => { stat.at = period(stat.by, stat.at, +b.dataset.n); stat.pick = ''; drawStats(); const n = $(`#statBody [data-n="${b.dataset.n}"]`); if (!n.disabled) n.focus({ preventScroll: true }); },
+  statPick: b => { stat.pick = stat.pick === b.dataset.k ? '' : b.dataset.k; drawStats(); const n = $(`#statBody .bars [data-k="${b.dataset.k}"]`); n.focus({ preventScroll: true }); },
   syncTap: () => { if (S.conn && !syncErr && navigator.onLine !== false) { sync(); toast('Syncing with your Sheet'); } else openSettings(); },
   close: () => closeTop(),
 
