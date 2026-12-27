@@ -78,6 +78,10 @@ main{flex:1;min-height:0;display:flex;flex-direction:column}
 .meta span{display:inline-flex;align-items:center;gap:5px}
 .meta .dot{width:9px;height:9px;border-radius:50%;background:var(--c)}
 .meta .late{color:#b3261e;font-weight:600}.meta .now{color:var(--pink-d);font-weight:600}
+.meta .sz{min-width:22px;height:20px;justify-content:center;padding:0 6px;border:1.5px solid var(--mute);border-radius:6px;color:var(--ink);font:600 12px/1 'JetBrains Mono',monospace}
+#filters .szf{width:40px;padding:0;justify-content:center}
+#filters .bar{flex:none;width:1px;margin:6px 4px;background:var(--line)}
+#quick .lab{margin:15px 0 7px}
 .pri{color:var(--pink-d);font-weight:700}
 .th{width:56px;height:56px;border-radius:10px;object-fit:cover;background:var(--soft);flex:none;display:block}
 .thw{position:relative;flex:none}.thw b{position:absolute;right:-5px;bottom:-5px;background:var(--ink);color:#fff;border-radius:9px;padding:0 6px;font:600 11px/18px 'JetBrains Mono',monospace}
@@ -256,14 +260,15 @@ const today = () => iso(new Date());
 const isDate = s => /^\d{4}-\d\d-\d\d$/.test(s || '') && iso(day(s)) === s;
 const now = () => new Date().toISOString();
 const PALETTE = [['Blue', '#2f6fde'], ['Purple', '#7b4fd6'], ['Pink', '#EA2088'], ['Amber', '#d98a00'], ['Teal', '#0f97a6'], ['Green', '#1f9d62'], ['Red', '#d6453d'], ['Grey', '#5d6275']];
-const FIELDS = ['title', 'category', 'status', 'priority', 'due', 'time', 'repeat', 'notes', 'checklist', 'photos', 'created', 'completed', 'updated', 'order', 'next_id', 'deleted'];
+const SIZES = [['small', 'Small', 'S'], ['medium', 'Medium', 'M'], ['large', 'Large', 'L']];
+const FIELDS = ['title', 'category', 'status', 'priority', 'size', 'due', 'time', 'repeat', 'notes', 'checklist', 'photos', 'created', 'completed', 'updated', 'order', 'next_id', 'deleted'];
 
 // ---------- Saved state (on this device) ----------
 const KEY = 'taskhopper:v1';
 const FRESH = () => ({
   tasks: {}, dirty: {}, n: 0, listsDirty: 0, conn: null, last: '', sheet: '',
   up: [], drop: [], // photos waiting to upload, photos waiting to be deleted
-  ui: { view: 'list', group: 'date', cat: '', lastCat: '' }, draft: null,
+  ui: { view: 'list', group: 'date', cat: '', sizes: [], lastCat: '' }, draft: null,
   lists: {
     category: [['home', 'Home', '#2f6fde'], ['work', 'Work', '#7b4fd6'], ['split-rock', 'Split Rock', '#EA2088'], ['errands', 'Errands', '#d98a00'], ['ideas', 'Ideas', '#0f97a6']].map(([id, name, colour]) => ({ id, name, colour })),
     status: [['todo', 'To do'], ['doing', 'Doing'], ['waiting', 'Waiting'], ['done', 'Done']].map(([id, name]) => ({ id, name, colour: '' }))
@@ -299,7 +304,8 @@ function norm(r) {
   return t;
 }
 /** The task as shown: unknown categories and columns fall back to sensible ones. */
-const fix = t => ({ ...t, category: match(cats(), t.category), status: match(stats(), t.status) || openId(), due: isDate(t.due) ? t.due : '', priority: /^(high|yes|1)$/i.test(t.priority) ? 'high' : '' });
+const fix = t => ({ ...t, category: match(cats(), t.category), status: match(stats(), t.status) || openId(), due: isDate(t.due) ? t.due : '', priority: /^(high|yes|1)$/i.test(t.priority) ? 'high' : '', size: (SIZES.find(s => s[2] === (t.size || '').trim().charAt(0).toUpperCase()) || [''])[0] });
+const sizeOn = () => S.ui.sizes || (S.ui.sizes = []);
 const all = () => Object.values(S.tasks).filter(t => !t.deleted && t.title).map(fix);
 const get = id => { const t = S.tasks[id]; return t && !t.deleted ? fix(t) : null; };
 const split = s => s ? s.split(',').map(x => x.trim()).filter(Boolean) : [];
@@ -365,7 +371,7 @@ function setStatus(id, status, extra) {
     let made = '';
     if (t.repeat && REPEATS.some(r => r[0] === t.repeat) && !(t.next_id && get(t.next_id))) {
       const due = nextDate(t.due || today(), t.repeat);
-      made = create({ title: t.title, category: t.category, priority: t.priority, due, time: t.time, repeat: t.repeat, notes: t.notes, checklist: checkText(checks(t.checklist).map(c => ({ ...c, on: false }))) });
+      made = create({ title: t.title, category: t.category, priority: t.priority, size: t.size, due, time: t.time, repeat: t.repeat, notes: t.notes, checklist: checkText(checks(t.checklist).map(c => ({ ...c, on: false }))) });
       f.next_id = made;
     }
     put(id, f);
@@ -546,15 +552,17 @@ async function sync() {
   }
 }
 function merge(r) {
-  const before = JSON.stringify([S.tasks, S.lists]), next = {};
+  const before = JSON.stringify([S.tasks, S.lists]), next = {}, old = !(r.v >= 2), wasOld = S.oldScript, resend = [];
   (r.tasks || []).forEach(x => {
     if (!x || !x.id) return;
     const t = norm(x), mine = S.tasks[x.id], d = S.dirty[x.id];
     if (mine && d) Object.keys(d).forEach(f => { t[f] = mine[f]; });
+    if ((old || wasOld) && mine && mine.size && !x.size) { t.size = mine.size; if (!old) resend.push(t.id); }
     next[t.id] = t;
   });
   Object.keys(S.tasks).forEach(id => { if (!next[id] && S.dirty[id]) next[id] = S.tasks[id]; });
-  S.tasks = next;
+  S.tasks = next; S.oldScript = old;
+  if (resend.length) { resend.forEach(id => mark(id, { size: 1 })); again = true; }
   if (!S.listsDirty && r.lists) ['category', 'status'].forEach(k => {
     const l = r.lists.filter(x => x.list === k).map(x => ({ id: x.id, name: x.name, colour: /^#[0-9a-f]{6}$/i.test(x.colour) ? x.colour : (k === 'category' ? '#5d6275' : '') }));
     if (k === 'category' ? r.lists.length : l.length > 1) S.lists[k] = l;
@@ -605,10 +613,12 @@ function dueText(d) {
   return fmt(d, { month: 'short', day: 'numeric', ...(d.slice(0, 4) !== t.slice(0, 4) ? { year: 'numeric' } : {}) });
 }
 const time = s => { const m = /^(\d\d?):(\d\d)$/.exec(s || ''); return m ? `${m[1] % 12 || 12}:${m[2]} ${m[1] < 12 ? 'am' : 'pm'}` : ''; };
+const sizeTag = v => { const s = SIZES.find(x => x[0] === v); return `<span class="sz" title="${s[1]}"><span aria-hidden="true">${s[2]}</span><span class="vh">${s[1]}</span></span>`; };
 function card(t, o = {}) {
   const c = cat(t.category), done = isDone(t), ck = checks(t.checklist), ph = pics(t.photos), late = !done && t.due && t.due < today();
   const bits = [];
   if (t.priority) bits.push(`<span class="pri">${ico('flag', 's')}High</span>`);
+  if (t.size) bits.push(sizeTag(t.size));
   if (c && !o.noCat) bits.push(`<span style="${cv(c)}"><i class="dot"></i>${esc(c.name)}</span>`);
   if (t.due && !(o.noDate && !t.time)) bits.push(`<span class="${late ? 'late' : t.due === today() && !done ? 'now' : ''}">${ico('cal', 's')}${o.noDate ? '' : dueText(t.due) + ' '}${time(t.time)}</span>`);
   if (o.status && t.status !== openId()) bits.push(`<span>${esc((stats().find(s => s.id === t.status) || {}).name)}</span>`);
@@ -624,7 +634,7 @@ const byDue = (a, b) => (a.due || '9').localeCompare(b.due || '9') || (b.priorit
 const byDone = (a, b) => (b.completed || b.updated).localeCompare(a.completed || a.updated);
 function shown() {
   const q = query.trim().toLowerCase();
-  return all().filter(t => (!S.ui.cat || (S.ui.cat === '-' ? !t.category : t.category === S.ui.cat)) && (!q || (t.title + ' ' + t.notes + ' ' + t.checklist + ' ' + pics(t.photos).map(p => p.cap).join(' ')).toLowerCase().includes(q)));
+  return all().filter(t => (!S.ui.cat || (S.ui.cat === '-' ? !t.category : t.category === S.ui.cat)) && (!sizeOn().length || sizeOn().includes(t.size)) && (!q || (t.title + ' ' + t.notes + ' ' + t.checklist + ' ' + pics(t.photos).map(p => p.cap).join(' ')).toLowerCase().includes(q)));
 }
 
 // ---------- Views ----------
@@ -635,7 +645,9 @@ function render() {
   if (S.ui.cat && S.ui.cat !== '-' && !cat(S.ui.cat)) S.ui.cat = '';
   const f = $('#filters'), fx = f.scrollLeft, none = all().some(t => !t.category && !isDone(t));
   if (S.ui.cat === '-' && !none) S.ui.cat = '';
-  f.innerHTML = `<button class="chip${S.ui.cat ? '' : ' on'}" data-act="filter" data-c="" aria-pressed="${!S.ui.cat}">All</button>` +
+  const any = !S.ui.cat && !sizeOn().length;
+  f.innerHTML = `<button class="chip${any ? ' on' : ''}" data-act="filter" data-c="" aria-pressed="${any}">All</button>` +
+    SIZES.map(([k, n, l]) => `<button class="chip szf${sizeOn().includes(k) ? ' on' : ''}" data-act="fSize" data-z="${k}" aria-pressed="${sizeOn().includes(k)}" aria-label="${n} tasks" title="${n}">${l}</button>`).join('') + '<i class="bar"></i>' +
     cats().map(c => `<button class="chip${S.ui.cat === c.id ? ' on' : ''}" style="${cv(c)}" data-act="filter" data-c="${esc(c.id)}" aria-pressed="${S.ui.cat === c.id}"><i class="dot"></i>${esc(c.name)}</button>`).join('') +
     (none ? `<button class="chip${S.ui.cat === '-' ? ' on' : ''}" data-act="filter" data-c="-" aria-pressed="${S.ui.cat === '-'}">No category</button>` : '');
   f.scrollLeft = fx;
@@ -653,13 +665,14 @@ function render() {
   hydrate();
 }
 function empty() {
-  if (query || S.ui.cat) return `<div class="empty"><h2>Nothing here</h2>${query ? 'No tasks match your search.' : 'No open tasks in this category.'}</div>`;
+  if (query || S.ui.cat || sizeOn().length) return `<div class="empty"><h2>Nothing here</h2>${query ? 'No tasks match your search.' : 'No open tasks match these filters.'}</div>`;
   return `<div class="empty"><h2>All clear</h2>Tap the pink button to add a task, or Photo to start from a picture.</div>`;
 }
 function listView() {
   const g = S.ui.group, ts = shown(), open = ts.filter(t => !isDone(t)), done = ts.filter(isDone).sort(byDone), t0 = today();
   let groups;
   if (g === 'category') groups = [...cats(), { id: '', name: 'No category', colour: '#8a90a5' }].map(c => ({ name: c.name, c, o: { noCat: 1, status: 1 }, ts: open.filter(t => t.category === c.id).sort(byDue) }));
+  else if (g === 'size') groups = [...SIZES, ['', 'No size']].map(([k, n]) => ({ name: n, o: { status: 1 }, ts: open.filter(t => t.size === k).sort(byDue) }));
   else if (g === 'status') groups = stats().filter(s => s.id !== doneId()).map(s => ({ name: s.name, ts: open.filter(t => t.status === s.id).sort(byOrder) }));
   else {
     const w = plus(t0, 7), o = { status: 1 }, od = { status: 1, noDate: 1 };
@@ -673,7 +686,7 @@ function listView() {
     groups.forEach(x => x.ts.sort(byDue));
   }
   const dn = allDone ? done : done.slice(0, 30), showD = showDone || !!query;
-  return `<div class="sectabs" role="tablist" aria-label="Group by">${[['date', 'By date'], ['category', 'By category'], ['status', 'By status']].map(([k, n]) => `<button role="tab" data-act="group" data-g="${k}" class="${g === k ? 'active' : ''}" aria-selected="${g === k}">${n}</button>`).join('')}</div>
+  return `<div class="sectabs" role="tablist" aria-label="Group by">${[['date', 'By date'], ['size', 'By size'], ['category', 'By category'], ['status', 'By status']].map(([k, n]) => `<button role="tab" data-act="group" data-g="${k}" class="${g === k ? 'active' : ''}" aria-selected="${g === k}">${n}</button>`).join('')}</div>
   <div class="scroll"><div class="list">${open.length ? '' : (query && done.length ? '' : empty())}
   ${groups.filter(x => x.ts.length).map(x => `<h2 class="grp${x.late ? ' late' : ''}"${x.c ? ` style="${cv(x.c)}"` : ''}>${x.c ? '<i class="dot"></i>' : ''}${esc(x.name)} <span class="num">${x.ts.length}</span></h2>${x.ts.map(t => card(t, x.o)).join('')}`).join('')}
   ${done.length ? `<button class="more" style="margin-top:20px" data-act="showDone" aria-expanded="${showD}">${showD ? 'Hide' : 'Show'} done <span class="num">${done.length}</span></button>${showD ? dn.map(t => card(t)).join('') + (dn.length < done.length ? '<button class="more" data-act="allDone">Show all done</button>' : '') : ''}` : ''}
@@ -755,7 +768,7 @@ const grow = el => { el.style.height = 'auto'; el.style.height = el.scrollHeight
 function draft() { return S.draft || (S.draft = { title: '', category: S.ui.cat && S.ui.cat !== '-' ? S.ui.cat : (cat(S.ui.lastCat) ? S.ui.lastCat : ''), due: '', priority: '', status: '', notes: '', photos: [] }); }
 function whenChoices() {
   const t = today(), w = day(t).getDay(), sat = plus(t, (6 - w + 7) % 7), mon = plus(t, (8 - w) % 7 || 7), out = [['Today', t], ['Tomorrow', plus(t, 1)]];
-  if (sat > plus(t, 1)) out.push([w ? 'Saturday' : 'Next Saturday', sat]);
+  if (sat > plus(t, 1)) out.push(['Saturday', sat]);
   if (mon > plus(t, 1)) out.push(['Monday', mon]);
   return out;
 }
@@ -766,12 +779,14 @@ function whenChips(due, act) {
 }
 const catChips = (on, act) => cats().map(c => `<button class="chip${on === c.id ? ' on' : ''}" style="${cv(c)}" data-act="${act}" data-c="${esc(c.id)}" aria-pressed="${on === c.id}"><i class="dot"></i>${esc(c.name)}</button>`).join('') +
   `<button class="chip" data-act="newCat" data-for="${act}" aria-label="New category">${ico('plus', 's')}New</button>`;
+const sizeChips = (on, act) => SIZES.map(([k, n]) => `<button class="chip${on === k ? ' on' : ''}" data-act="${act}" data-z="${k}" aria-pressed="${on === k}">${n}</button>`).join('');
 function openQuick(noFocus) {
   const d = draft();
   openLayer('quick', sheet('New task', `<div class="sbody">
     <label class="f"><span>What needs doing?</span><input class="big" id="qt" value="${esc(d.title)}" enterkeyhint="done" autocomplete="off" maxlength="300"></label>
     <div class="lab">Category</div><div class="wrap" id="qc">${catChips(d.category, 'qCat')}</div>
     <div class="lab">When</div><div class="hs bleed" id="qw">${whenChips(d.due, 'qDue')}</div>
+    <div class="lab">Size</div><div class="wrap" id="qz">${sizeChips(d.size || '', 'qSize')}</div>
     <div id="qn" ${d.notes ? '' : 'hidden'}><label class="f" style="margin-top:24px"><span>Notes</span><textarea id="qnotes" rows="2">${esc(d.notes)}</textarea></label></div>
     <div class="pics" id="qp" style="margin-top:20px"></div></div>`,
     `<div class="sfoot"><button class="tool" data-act="qCam" aria-label="Take a photo">${ico('cam')}</button><button class="tool" data-act="qLib" aria-label="Choose photos">${ico('pic')}</button><button class="tool${d.priority ? ' on' : ''}" data-act="qPri" aria-label="High priority" aria-pressed="${!!d.priority}">${ico('flag')}</button><button class="tool" data-act="qNote" aria-label="Add notes">${ico('note')}</button><span class="sp"></span><button class="btn" data-act="qAdd">Add</button></div>`));
@@ -789,12 +804,12 @@ function quickAdd(stay) {
   const d = draft(), title = d.title.trim() || (d.photos.length ? 'Photo from ' + fmt(today(), { month: 'long', day: 'numeric' }) : '');
   if (!title) { toast('Type a task first'); $('#qt').focus(); return; }
   S.up.push(...d.photos);
-  create({ title, category: d.category, due: d.due, priority: d.priority, notes: d.notes.trim(), photos: picText(d.photos.map(id => ({ id, cap: oneLine((d.caps || {})[id] || '').trim() }))), ...(d.status ? { status: d.status } : {}) });
+  create({ title, category: d.category, due: d.due, priority: d.priority, size: d.size || '', notes: d.notes.trim(), photos: picText(d.photos.map(id => ({ id, cap: oneLine((d.caps || {})[id] || '').trim() }))), ...(d.status ? { status: d.status } : {}) });
   S.ui.lastCat = d.category;
   // Keep the category and date ready for the next one when adding several.
-  S.draft = stay ? { ...d, title: '', notes: '', priority: '', photos: [], caps: {} } : null;
+  S.draft = stay ? { ...d, title: '', notes: '', priority: '', size: '', photos: [], caps: {} } : null;
   save(); render();
-  if (stay) { $('#qt').value = ''; $('#qnotes').value = ''; $('#qn').hidden = true; $('[data-act=qPri]').classList.remove('on'); drawQuickPics(); }
+  if (stay) { $('#qt').value = ''; $('#qnotes').value = ''; $('#qn').hidden = true; $('#qz').innerHTML = sizeChips('', 'qSize'); $('[data-act=qPri]').classList.remove('on'); drawQuickPics(); }
   else closeTop();
   toast(stay ? 'Added. Type the next one' : 'Added');
 }
@@ -815,6 +830,7 @@ function openTask(id) {
     <label class="f"><span>Task</span><textarea class="big" rows="1" data-f="title" maxlength="300" enterkeyhint="done">${esc(t.title)}</textarea></label>
     <div class="lab">Category</div><div class="wrap" data-part="cat"></div>
     <div class="lab">Status</div><div class="wrap" data-part="status"></div>
+    <div class="lab">Size</div><div class="wrap" data-part="size"></div>
     <div class="lab">When</div><div class="hs bleed" data-part="when"></div>
     <div class="two" style="margin-top:20px"><label class="f"><span>Time</span><input type="time" data-f="time" value="${esc(/^\d\d:\d\d$/.test(t.time) ? t.time : '')}"></label>
     <label class="f"><span>Repeat</span><select data-f="repeat">${REPEATS.map(([v, n]) => `<option value="${v}"${t.repeat === v ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
@@ -831,6 +847,7 @@ function drawTask() {
   const el = taskEl(), t = el && get(el.dataset.id); if (!t) return;
   part('cat').innerHTML = catChips(t.category, 'tCat');
   part('status').innerHTML = stats().map(s => `<button class="chip${t.status === s.id ? ' on' : ''}" data-act="tStatus" data-s="${esc(s.id)}" aria-pressed="${t.status === s.id}">${esc(s.name)}</button>`).join('');
+  part('size').innerHTML = sizeChips(t.size, 'tSize');
   const w = part('when'), x = w.scrollLeft;
   w.innerHTML = whenChips(t.due, 'tDue') + (t.due ? `<button class="chip" data-act="tDue" data-d="">No date</button>` : ''); w.scrollLeft = x;
   part('pri').classList.toggle('on', !!t.priority); part('pri').setAttribute('aria-pressed', !!t.priority);
@@ -891,7 +908,7 @@ function drawConn(err) {
     return;
   }
   const n = waiting(), when = S.last ? new Date(S.last).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'not yet';
-  el.innerHTML = `<p>${busy ? 'Saving now.' : `Connected. Last saved ${esc(when)}.`}${n && !busy ? ` ${n} ${n === 1 ? 'change' : 'changes'} waiting.` : ''}</p>${syncErr ? `<p class="err">${esc(syncErr)}</p>` : ''}
+  el.innerHTML = `<p>${busy ? 'Saving now.' : `Connected. Last saved ${esc(when)}.`}${n && !busy ? ` ${n} ${n === 1 ? 'change' : 'changes'} waiting.` : ''}</p>${syncErr ? `<p class="err">${esc(syncErr)}</p>` : ''}${S.oldScript ? '<p class="err">Task sizes are only on this device for now. To save them to your Sheet, replace Code.gs with the newer one and deploy a new version.</p>' : ''}
   <div class="wrap"><button class="btn line" data-act="syncNow">Sync now</button>${S.sheet ? `<a class="btn line" style="text-decoration:none" href="${esc(S.sheet)}" target="_blank" rel="noopener">Open the Sheet</a>` : ''}<button class="btn line" data-act="copyCode">Copy code for another device</button><button class="btn line" data-act="disconnect">Disconnect</button></div>`;
 }
 const unB64 = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
@@ -936,7 +953,8 @@ const tid = () => taskEl().dataset.id;
 const acts = {
   view: b => { S.ui.view = b.dataset.v; save(); render(); },
   group: b => { S.ui.group = b.dataset.g; save(); render(); },
-  filter: b => { S.ui.cat = S.ui.cat === b.dataset.c ? '' : b.dataset.c; save(); render(); },
+  fSize: b => { const z = b.dataset.z; S.ui.sizes = sizeOn().includes(z) ? sizeOn().filter(x => x !== z) : [...sizeOn(), z]; save(); render(); },
+  filter: b => { if (!b.dataset.c) S.ui.sizes = []; S.ui.cat = S.ui.cat === b.dataset.c ? '' : b.dataset.c; save(); render(); },
   search: () => { const s = $('#searchBar'); s.hidden = !s.hidden; if (s.hidden) { query = ''; $('#q').value = ''; render(); } else $('#q').focus(); },
   showDone: () => { showDone = !showDone; render(); },
   allDone: () => { allDone = true; render(); },
@@ -964,6 +982,7 @@ const acts = {
   snap: () => { draft(); pick('cam', 'draft'); },
   qCat: b => { const d = draft(); d.category = d.category === b.dataset.c ? '' : b.dataset.c; save(); $('#qc').innerHTML = catChips(d.category, 'qCat'); },
   qDue: b => { const d = draft(); d.due = d.due === b.dataset.d ? '' : b.dataset.d; save(); const w = $('#qw'), x = w.scrollLeft; w.innerHTML = whenChips(d.due, 'qDue'); w.scrollLeft = x; },
+  qSize: b => { const d = draft(); d.size = d.size === b.dataset.z ? '' : b.dataset.z; save(); $('#qz').innerHTML = sizeChips(d.size, 'qSize'); },
   qPri: b => { const d = draft(); d.priority = d.priority ? '' : 'high'; save(); b.classList.toggle('on', !!d.priority); b.setAttribute('aria-pressed', !!d.priority); },
   qNote: () => { $('#qn').hidden = false; $('#qnotes').focus(); },
   qCam: () => pick('cam', 'draft'), qLib: () => pick('lib', 'draft'),
@@ -982,6 +1001,7 @@ const acts = {
   tCat: b => { const t = get(tid()); put(t.id, { category: t.category === b.dataset.c ? '' : b.dataset.c }); drawTask(); },
   tStatus: b => { flush(); setStatus(tid(), b.dataset.s); drawTask(); },
   tDue: b => { const t = get(tid()); put(t.id, { due: t.due === b.dataset.d ? '' : b.dataset.d }); drawTask(); },
+  tSize: b => { const t = get(tid()); put(t.id, { size: t.size === b.dataset.z ? '' : b.dataset.z }); drawTask(); if (S.conn && S.oldScript) toast('Size is only on this device until Code.gs is updated'); },
   tPri: () => { const t = get(tid()); put(t.id, { priority: t.priority ? '' : 'high' }); drawTask(); },
   tDone: () => { flush(); const t = get(tid()), fin = !isDone(t); setStatus(t.id, fin ? doneId() : openId()); if (fin) { closeTop(); $('#toast').className = ''; } else drawTask(); },
   del: () => { const id = tid(); flush(); closeTop(); removeTask(id); },
