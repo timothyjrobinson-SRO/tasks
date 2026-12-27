@@ -175,7 +175,15 @@ label.f>:is(input,select,textarea):focus{outline:none;border-color:var(--pink);b
 a{color:var(--pink-d)}
 .view{background:#0d0e14;z-index:40;flex-direction:column;align-items:stretch}
 .view .strip{flex:1;min-height:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
-.view .strip div{flex:0 0 100%;scroll-snap-align:center;display:grid;place-items:center;min-height:0;padding:0 4px;height:100%}
+.view{bottom:var(--vvb)}
+.view .strip>div{flex:0 0 100%;scroll-snap-align:center;scroll-snap-stop:always;display:flex;flex-direction:column;min-height:0;height:100%}
+.view .frame{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.view textarea{flex:none;width:calc(100% - 40px);max-width:620px;max-height:30%;margin:14px auto calc(18px + var(--sab));padding:13px 18px;border:1px solid #4a4d5e;border-radius:14px;background:#1c1e29;color:#fff;resize:none;overflow-y:auto;line-height:1.5}
+.view textarea:focus{outline:none;border-color:var(--pink)}.view textarea::placeholder{color:#a9adbd}
+.shot{width:92px;text-align:left;display:flex;flex-direction:column;justify-content:flex-start}.shot .pic{width:92px;height:92px}
+.cap{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;line-height:1.35;margin-top:6px;overflow-wrap:anywhere}.cap.no{color:var(--mute)}
+.pics .pic.add{width:92px;height:92px}
+.qpic{display:flex;align-items:center;gap:14px;width:100%}.qpic .pic{width:64px;height:64px;flex:none}.qpic label{flex:1;margin:0}.qpic .ib{margin:0 -10px 0 -8px}
 .view img{max-width:100%;max-height:100%;object-fit:contain;min-height:0}
 .vbar{display:flex;align-items:center;padding:calc(var(--sat) + 8px) 12px 8px;color:#fff}.vbar .ib{color:#fff}.vbar .ib:hover{background:#2a2c38}
 #toast{position:fixed;z-index:100;left:50%;transform:translateX(-50%);bottom:calc(var(--vvb) + var(--sab) + 96px);background:var(--ink);color:#fff;border-radius:26px;padding:6px 8px 6px 22px;display:flex;align-items:center;gap:10px;min-height:52px;width:max-content;max-width:calc(100vw - 32px);box-shadow:0 8px 24px rgba(20,30,40,.3);animation:fade .15s}
@@ -193,7 +201,7 @@ a{color:var(--pink-d)}
     <button class="ib" data-act="search" aria-label="Search"><svg class="i"><use href="#search"/></svg></button>
     <button class="ib" data-act="settings" aria-label="Settings"><svg class="i"><use href="#gear"/></svg></button>
   </header>
-  <div class="search" id="searchBar" hidden><input id="q" type="search" placeholder="Search tasks and notes" aria-label="Search tasks and notes" autocomplete="off"></div>
+  <div class="search" id="searchBar" hidden><input id="q" type="search" placeholder="Search tasks, notes and captions" aria-label="Search tasks, notes and captions" autocomplete="off"></div>
   <div id="filters" class="hs" role="group" aria-label="Filter by category"></div>
   <main id="main"></main>
   <nav aria-label="Views">
@@ -295,6 +303,13 @@ const fix = t => ({ ...t, category: match(cats(), t.category), status: match(sta
 const all = () => Object.values(S.tasks).filter(t => !t.deleted && t.title).map(fix);
 const get = id => { const t = S.tasks[id]; return t && !t.deleted ? fix(t) : null; };
 const split = s => s ? s.split(',').map(x => x.trim()).filter(Boolean) : [];
+/** Photos are kept one per line as "id" or "id: caption" (older tasks have "id,id"). */
+const pics = s => (s || '').split('\n').flatMap(l => {
+  const m = /^\s*([\w-]+):\s*(.*)$/.exec(l);
+  return m ? [{ id: m[1], cap: m[2].trim() }] : split(l).map(id => ({ id, cap: '' }));
+});
+const picText = a => a.map(p => p.cap ? `${p.id}: ${p.cap}` : p.id).join('\n');
+const oneLine = s => s.replace(/\s+/g, ' ').slice(0, 300);
 const checks = s => (s || '').split('\n').filter(l => l.trim()).map(l => { const m = /^\s*\[( |x|X)?\]\s?(.*)$/.exec(l); return m ? { on: /x/i.test(m[1] || ''), t: m[2] } : { on: false, t: l.trim() }; });
 const checkText = a => a.filter(c => c.t.trim()).map(c => `[${c.on ? 'x' : ' '}] ${c.t.trim()}`).join('\n');
 
@@ -432,7 +447,7 @@ function fetchPhoto(id) {
     return p;
   })().finally(() => { delete fetching[id]; }));
 }
-const phImg = (id, cls) => `<img class="${cls || ''}" data-ph="${esc(id)}" alt="Photo" ${thumbs[id] ? `src="${thumbs[id]}"` : ''}>`;
+const phImg = (id, cls, cap) => `<img class="${cls || ''}" data-ph="${esc(id)}" alt="${esc(cap || 'Photo')}" ${thumbs[id] ? `src="${thumbs[id]}"` : ''}>`;
 let hydrating = false;
 /** Fills in photos on screen, a few at a time. */
 async function hydrate() {
@@ -462,19 +477,21 @@ async function gotFiles(input) {
       const id = await photoFromFile(f);
       if (target === 'draft') { draft().photos.push(id); save(); drawQuickPics(); }
       else {
+        flush();
         const t = get(target);
         if (!t) { forgetPhoto(id); return; }
         S.up.push(id);
-        put(target, { photos: [...split(t.photos), id].join(',') });
+        put(target, { photos: picText([...pics(t.photos), { id, cap: '' }]) });
         drawPics(target);
       }
     } catch (e) { toast(e.message || 'That photo could not be read'); }
   }
 }
 function removePhoto(taskId, id) {
+  flush();
   const t = get(taskId);
   if (!t) return;
-  put(taskId, { photos: split(t.photos).filter(p => p !== id).join(',') });
+  put(taskId, { photos: picText(pics(t.photos).filter(p => p.id !== id)) });
   if (S.up.includes(id)) S.up = S.up.filter(p => p !== id); else if (S.conn) S.drop.push(id);
   forgetPhoto(id); save(); drawPics(taskId); soon();
 }
@@ -548,7 +565,7 @@ async function syncPhotos(conn) {
   while (S.up.length && S.conn === conn) {
     const id = S.up[0], p = await readPhoto(id);
     if (p) {
-      const t = Object.values(S.tasks).find(x => split(x.photos).includes(id));
+      const t = Object.values(S.tasks).find(x => pics(x.photos).some(p => p.id === id));
       await api({ action: 'photoAdd', id, task: t ? t.id : '', title: t ? t.title : '', data: p.full });
       if (!S.up.includes(id)) S.drop.push(id); // removed while it was uploading
     }
@@ -589,7 +606,7 @@ function dueText(d) {
 }
 const time = s => { const m = /^(\d\d?):(\d\d)$/.exec(s || ''); return m ? `${m[1] % 12 || 12}:${m[2]} ${m[1] < 12 ? 'am' : 'pm'}` : ''; };
 function card(t, o = {}) {
-  const c = cat(t.category), done = isDone(t), ck = checks(t.checklist), ph = split(t.photos), late = !done && t.due && t.due < today();
+  const c = cat(t.category), done = isDone(t), ck = checks(t.checklist), ph = pics(t.photos), late = !done && t.due && t.due < today();
   const bits = [];
   if (t.priority) bits.push(`<span class="pri">${ico('flag', 's')}High</span>`);
   if (c && !o.noCat) bits.push(`<span style="${cv(c)}"><i class="dot"></i>${esc(c.name)}</span>`);
@@ -600,14 +617,14 @@ function card(t, o = {}) {
   if (t.notes) bits.push(`<span title="Has notes">${ico('note', 's')}<span class="vh">Has notes</span></span>`);
   return `<div class="card${done ? ' done' : ''}" data-id="${esc(t.id)}" style="${cv(c)}">
     <button class="chk" data-act="tick" data-id="${esc(t.id)}" role="checkbox" aria-checked="${done}" aria-label="${esc(t.title)}: done"><i>${ico('check')}</i></button>
-    <div class="body" data-act="open" data-id="${esc(t.id)}" role="button" tabindex="0"><div><div class="ttl">${esc(t.title)}</div>${bits.length ? `<div class="meta">${bits.join('')}</div>` : ''}</div>${ph.length ? `<span class="thw">${phImg(ph[0], 'th')}${ph.length > 1 ? `<b>${ph.length}</b>` : ''}</span>` : ''}</div></div>`;
+    <div class="body" data-act="open" data-id="${esc(t.id)}" role="button" tabindex="0"><div><div class="ttl">${esc(t.title)}</div>${bits.length ? `<div class="meta">${bits.join('')}</div>` : ''}</div>${ph.length ? `<span class="thw">${phImg(ph[0].id, 'th', ph[0].cap)}${ph.length > 1 ? `<b>${ph.length}</b>` : ''}</span>` : ''}</div></div>`;
 }
 const byOrder = (a, b) => (+a.order || 0) - (+b.order || 0);
 const byDue = (a, b) => (a.due || '9').localeCompare(b.due || '9') || (b.priority ? 1 : 0) - (a.priority ? 1 : 0) || (a.time || '99').localeCompare(b.time || '99') || byOrder(a, b);
 const byDone = (a, b) => (b.completed || b.updated).localeCompare(a.completed || a.updated);
 function shown() {
   const q = query.trim().toLowerCase();
-  return all().filter(t => (!S.ui.cat || (S.ui.cat === '-' ? !t.category : t.category === S.ui.cat)) && (!q || (t.title + ' ' + t.notes + ' ' + t.checklist).toLowerCase().includes(q)));
+  return all().filter(t => (!S.ui.cat || (S.ui.cat === '-' ? !t.category : t.category === S.ui.cat)) && (!q || (t.title + ' ' + t.notes + ' ' + t.checklist + ' ' + pics(t.photos).map(p => p.cap).join(' ')).toLowerCase().includes(q)));
 }
 
 // ---------- Views ----------
@@ -765,17 +782,17 @@ function drawQuickPics() {
   const el = $('#qp'); if (!el) return;
   const p = draft().photos;
   el.hidden = !p.length;
-  el.innerHTML = p.map(id => `<div class="pw"><div class="pic">${phImg(id)}</div><button class="x" data-act="qUnpic" data-p="${esc(id)}" aria-label="Remove photo">${ico('x', 's')}</button></div>`).join('');
+  el.innerHTML = p.map(id => `<div class="qpic"><div class="pic">${phImg(id)}</div><label class="f"><span>Caption</span><input data-qcap="${esc(id)}" value="${esc((draft().caps || {})[id] || '')}" maxlength="300" placeholder="Optional" autocomplete="off" enterkeyhint="done"></label><button class="ib" data-act="qUnpic" data-p="${esc(id)}" aria-label="Remove photo">${ico('x')}</button></div>`).join('');
   hydrate();
 }
 function quickAdd(stay) {
   const d = draft(), title = d.title.trim() || (d.photos.length ? 'Photo from ' + fmt(today(), { month: 'long', day: 'numeric' }) : '');
   if (!title) { toast('Type a task first'); $('#qt').focus(); return; }
   S.up.push(...d.photos);
-  create({ title, category: d.category, due: d.due, priority: d.priority, notes: d.notes.trim(), photos: d.photos.join(','), ...(d.status ? { status: d.status } : {}) });
+  create({ title, category: d.category, due: d.due, priority: d.priority, notes: d.notes.trim(), photos: picText(d.photos.map(id => ({ id, cap: oneLine((d.caps || {})[id] || '').trim() }))), ...(d.status ? { status: d.status } : {}) });
   S.ui.lastCat = d.category;
   // Keep the category and date ready for the next one when adding several.
-  S.draft = stay ? { ...d, title: '', notes: '', priority: '', photos: [] } : null;
+  S.draft = stay ? { ...d, title: '', notes: '', priority: '', photos: [], caps: {} } : null;
   save(); render();
   if (stay) { $('#qt').value = ''; $('#qnotes').value = ''; $('#qn').hidden = true; $('[data-act=qPri]').classList.remove('on'); drawQuickPics(); }
   else closeTop();
@@ -822,7 +839,7 @@ function drawTask() {
 function drawPics(id) {
   const el = taskEl(); if (!el || el.dataset.id !== id) return;
   const t = get(id); if (!t) return;
-  part('pics').innerHTML = split(t.photos).map((p, i) => `<button class="pic" data-act="viewPic" data-i="${i}" aria-label="Open photo ${i + 1}">${phImg(p)}</button>`).join('') +
+  part('pics').innerHTML = pics(t.photos).map((p, i) => `<button class="shot" data-act="viewPic" data-i="${i}" aria-label="Open photo ${i + 1}${p.cap ? ': ' + esc(p.cap) : ''}"><span class="pic">${phImg(p.id, '', p.cap)}</span><span class="cap${p.cap ? '' : ' no'}">${p.cap ? esc(p.cap) : 'Add caption'}</span></button>`).join('') +
     `<button class="pic add" data-act="tCam">${ico('cam')}Camera</button><button class="pic add" data-act="tLib">${ico('pic')}Library</button>`;
   hydrate();
 }
@@ -839,8 +856,9 @@ function addCheck(focus) {
   if (v || focus) drawChecks(focus);
 }
 function openViewer(id, i) {
-  const t = get(id), ps = split(t.photos);
-  const el = openLayer('viewer', `<div class="vbar" role="dialog" aria-modal="true" aria-label="Photos"><button class="ib" data-act="close" aria-label="Close">${ico('x')}</button><span class="sp"></span><span class="num" id="vn"></span><span class="sp"></span><button class="ib" data-act="vDel" aria-label="Delete photo">${ico('trash')}</button></div><div class="strip">${ps.map(p => `<div><img data-full="${esc(p)}" alt="Photo"${thumbs[p] ? ` src="${thumbs[p]}"` : ''}></div>`).join('')}</div>`, { cls: 'view' });
+  const t = get(id), list = pics(t.photos), ps = list.map(p => p.id);
+  const el = openLayer('viewer', `<div class="vbar" role="dialog" aria-modal="true" aria-label="Photos"><button class="ib" data-act="close" aria-label="Close">${ico('x')}</button><span class="sp"></span><span class="num" id="vn"></span><span class="sp"></span><button class="ib" data-act="vDel" aria-label="Delete photo">${ico('trash')}</button></div><div class="strip">${list.map(({ id: p, cap }) => `<div><span class="frame"><img data-full="${esc(p)}" alt="${esc(cap || 'Photo')}"${thumbs[p] ? ` src="${thumbs[p]}"` : ''}></span><textarea data-cap="${esc(p)}" rows="1" maxlength="300" placeholder="Add a caption" aria-label="Caption" enterkeyhint="done">${esc(cap)}</textarea></div>`).join('')}</div>`, { cls: 'view', onClose: () => { flush(); drawPics(id); } });
+  $$('textarea', el).forEach(grow);
   el.dataset.id = id;
   const s = $('.strip', el), at = () => Math.round(s.scrollLeft / s.clientWidth);
   const show = () => { $('#vn').textContent = `${at() + 1} of ${ps.length}`; el.dataset.p = ps[at()]; };
@@ -1008,7 +1026,7 @@ document.addEventListener('keydown', e => {
     else if (el.id === 'ckNew') { e.preventDefault(); addCheck(true); }
     else if (el.id === 'code') { e.preventDefault(); connect(); }
     else if (el.dataset.new) { e.preventDefault(); addToList(el.dataset.new); }
-    else if (el.dataset.f === 'title' || el.dataset.ck || el.dataset.name || el.id === 'q') { e.preventDefault(); el.blur(); }
+    else if (el.dataset.f === 'title' || el.dataset.cap || el.dataset.qcap || el.dataset.ck || el.dataset.name || el.id === 'q') { e.preventDefault(); el.blur(); }
     else if (el.dataset.act === 'open') openTask(el.dataset.id);
   } else if (!layers.length && !/INPUT|TEXTAREA|SELECT/.test(el.tagName) && !e.metaKey && !e.ctrlKey && !e.altKey) {
     if (e.key === 'n') { e.preventDefault(); $('nav .plus').click(); }
@@ -1019,6 +1037,12 @@ document.addEventListener('input', e => {
   const el = e.target;
   if (el.id === 'q') { query = el.value; render(); }
   else if (el.id === 'qt') { draft().title = el.value; save(); }
+  else if (el.dataset.qcap) { const d = draft(); (d.caps = d.caps || {})[el.dataset.qcap] = el.value; save(); }
+  else if (el.dataset.cap) {
+    const id = $('#viewer').dataset.id, t = S.tasks[id]; if (!t) return;
+    const now = typing && typing.id === id && 'photos' in typing.fields ? typing.fields.photos : t.photos;
+    typed(id, { photos: picText(pics(now).map(p => p.id === el.dataset.cap ? { ...p, cap: oneLine(el.value).trim() } : p)) }); grow(el);
+  }
   else if (el.id === 'qnotes') { draft().notes = el.value; save(); grow(el); }
   else if (el.dataset.f && el.tagName === 'TEXTAREA') { typed(tid(), { [el.dataset.f]: el.value.replace(el.dataset.f === 'title' ? /\s*\n\s*/g : /$^/, ' ') }); grow(el); }
 });
