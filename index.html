@@ -175,6 +175,8 @@ label.f>:is(input,select,textarea):focus{outline:none;border-color:var(--pink);b
 .set h3{font-size:16px;margin:30px 0 6px}.set h3:first-child{margin-top:0}
 .set p{margin:6px 0 14px;color:var(--mute);font-size:15px}
 .set ol{margin:6px 0 14px;padding-left:22px;color:var(--mute);font-size:15px}
+#gbtn{min-height:44px;color-scheme:light}#byCode{margin-top:14px}#byCode summary{cursor:pointer;min-height:44px;padding:10px 0;color:var(--mute);font-size:15px;font-weight:600}
+.lnk{text-decoration:underline;color:inherit;font-weight:600}
 .err{color:#b3261e!important}
 a{color:var(--pink-d)}
 .view{background:#0d0e14;z-index:40;flex-direction:column;align-items:stretch}
@@ -263,6 +265,11 @@ a{color:var(--pink-d)}
 <script>
 'use strict';
 const PREVIEW = false;
+// Sign in with Google. Neither value is secret: the Sheet's script only lets in the accounts on its own list.
+const GOOGLE = {
+  client: '346690665760-i4nij7u8dn8tjvegkcj1l9sbseu09rjs.apps.googleusercontent.com',
+  sheet: 'https:/' + '/script.google.com/macros/s/AKfycbxC6W-CfDmJmLmElG1HkID8Ofr8L_RQhvzGRaYQFEOLC35ZWkU7eXryJyFZvYfvsHc/exec'
+};
 
 // ---------- Small helpers ----------
 const $ = (s, r) => (r || document).querySelector(s);
@@ -685,6 +692,7 @@ function render() {
 }
 function empty() {
   if (query || S.ui.cat || sizeOn().length) return `<div class="empty"><h2>Nothing here</h2>${query ? 'No tasks match your search.' : 'No open tasks match these filters.'}</div>`;
+  if (!S.conn && !PREVIEW && !all().length) return `<div class="empty"><h2>Welcome</h2>Sign in to load your tasks from your Google Sheet.<br><button class="btn" style="margin-top:20px" data-act="settings">Sign in</button></div>`;
   return `<div class="empty"><h2>All clear</h2>Tap the pink button to add a task, or Photo to start from a picture.</div>`;
 }
 function listView() {
@@ -961,17 +969,20 @@ function openSettings() {
 function drawInstall() {
   const el = $('#inst'); if (!el) return;
   el.innerHTML = install ? `<p>Adds Task hopper to your home screen, where it opens full screen and works offline.</p><button class="btn" data-act="install">Install</button>`
-    : `<p><b>iPhone or iPad:</b> open this page in Safari, tap Share, then Add to Home Screen.<br><b>Android:</b> open the Chrome menu, then Add to home screen.</p><p>Install first, then paste your connection code inside the installed app. iPhones keep the two separate.</p>`;
+    : `<p><b>iPhone or iPad:</b> open this page in Safari, tap Share, then Add to Home Screen.<br><b>Android:</b> open the Chrome menu, then Add to home screen.</p><p>Install first, then sign in inside the installed app. iPhones keep the two separate.</p>`;
 }
 function drawConn(err) {
   const el = $('#conn'); if (!el) return;
   if (el.contains(document.activeElement) && document.activeElement.id === 'code' && err === undefined) return;
   if (!S.conn || keyBad) {
-    el.innerHTML = `<p>Tasks are only on this device until you connect your Google Sheet. Open the Sheet's Connect tab, copy the code, and paste it here.</p>${err || keyBad ? `<p class="err">${esc(err || 'That connection code is not valid any more. Paste the new one from the Connect tab.')}</p>` : ''}<label class="f"><span>Connection code</span><input id="code" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="TH1..."></label><button class="btn" style="margin-top:16px" data-act="connect">Connect</button>`;
+    if (err === undefined && $('#gbtn')) return; // leave Google's button alone while it is in use
+    const open = $('#byCode') && $('#byCode').open;
+    el.innerHTML = `<p>${keyBad ? 'This device needs to connect to your Sheet again.' : 'Tasks are only on this device until you sign in. Then they save to your Google Sheet.'}</p>${err ? `<p class="err" role="alert">${esc(err)}</p>` : ''}<div id="gbtn"></div><details id="byCode"${open ? ' open' : ''}><summary>Use a connection code instead</summary><p>Copy the code from your Sheet's Connect tab and paste it here.</p><label class="f"><span>Connection code</span><input id="code" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="TH1..."></label><button class="btn" style="margin-top:16px" data-act="connect">Connect</button></details>`;
+    drawGoogle();
     return;
   }
   const n = waiting(), when = S.last ? new Date(S.last).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'not yet';
-  el.innerHTML = `<p>${busy ? 'Saving now.' : `Connected. Last saved ${esc(when)}.`}${n && !busy ? ` ${n} ${n === 1 ? 'change' : 'changes'} waiting.` : ''}</p>${syncErr ? `<p class="err">${esc(syncErr)}</p>` : ''}${S.oldScript ? '<p class="err">Task sizes are only on this device for now. To save them to your Sheet, replace Code.gs with the newer one and deploy a new version.</p>' : ''}
+  el.innerHTML = `<p>${busy ? 'Saving now.' : `Connected. Last saved ${esc(when.replace(/\.$/, ""))}.`}${n && !busy ? ` ${n} ${n === 1 ? 'change' : 'changes'} waiting.` : ''}</p>${syncErr ? `<p class="err">${esc(syncErr)}</p>` : ''}${S.oldScript ? '<p class="err">Task sizes are only on this device for now. To save them to your Sheet, replace Code.gs with the newer one and deploy a new version.</p>' : ''}
   <div class="wrap"><button class="btn line" data-act="syncNow">Sync now</button>${S.sheet ? `<a class="btn line" style="text-decoration:none" href="${esc(S.sheet)}" target="_blank" rel="noopener">Open the Sheet</a>` : ''}<button class="btn line" data-act="copyCode">Copy code for another device</button><button class="btn line" data-act="disconnect">Disconnect</button></div>`;
 }
 const unB64 = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
@@ -981,8 +992,38 @@ async function connect() {
   try { c = JSON.parse(unB64(raw.replace(/^TH1\./, ''))); if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(c.u) || !c.k) throw 0; } catch (e) { drawConn('That doesn\'t look like a full connection code. It starts with TH1.'); return; }
   btn.disabled = true; btn.textContent = 'Connecting';
   try { await api({ action: 'sync', changes: [] }, c); } catch (e) { drawConn(e.message); return; }
+  connected(c);
+}
+let gsi;
+const loadGsi = () => gsi || (gsi = new Promise((ok, no) => {
+  const s = document.createElement('script');
+  s.src = 'https:/' + '/accounts.google.com/gsi/client'; s.async = true;
+  s.onload = ok; s.onerror = () => { gsi = null; s.remove(); no(new Error()); };
+  document.head.append(s);
+}));
+/** Google draws its own button, which opens Google's sign-in window. */
+async function drawGoogle() {
+  const at = $('#gbtn');
+  at.innerHTML = '<p>Loading Google sign-in</p>';
+  try {
+    await loadGsi();
+    if (!at.isConnected) return;
+    at.innerHTML = '';
+    google.accounts.id.initialize({ client_id: GOOGLE.client, callback: r => googleIn(r.credential), itp_support: true });
+    google.accounts.id.renderButton(at, { type: 'standard', theme: 'outline', size: 'large', shape: 'pill', text: 'signin_with', width: 280 });
+  } catch (e) { if (at.isConnected) at.innerHTML = '<p class="err">Google sign-in could not load. Check your internet connection, then <button class="lnk" data-act="gRetry">try again</button>.</p>'; }
+}
+async function googleIn(credential) {
+  const at = $('#gbtn');
+  if (at) at.innerHTML = '<p role="status">Connecting to your Sheet</p>';
+  try {
+    const r = await api({ action: 'signIn', credential }, { u: GOOGLE.sheet, k: '' });
+    connected({ u: GOOGLE.sheet, k: r.key });
+  } catch (e) { drawConn(e.code === 'KEY' ? 'Your Sheet\'s script doesn\'t know about Google sign-in yet. Replace Code.gs with the newer one, run setup, and deploy a new version.' : e.message); }
+}
+function connected(c) {
   S.conn = { u: c.u, k: c.k }; syncErr = ''; keyBad = false;
-  save(); $('#code') && $('#code').blur(); drawConn(''); sync(); toast('Connected to your Sheet');
+  save(); $('#code') && $('#code').blur(); drawConn(''); render(); sync(); toast('Connected to your Sheet');
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
 let palFor = '';
@@ -1080,6 +1121,7 @@ const acts = {
   ckAdd: () => addCheck(true),
 
   connect: () => connect(),
+  gRetry: () => drawGoogle(),
   syncNow: () => { sync(); drawConn(); },
   disconnect: () => { const c = S.conn; S.conn = null; syncErr = ''; save(); drawSync(); drawConn(''); toast('Disconnected', 'Undo', () => { S.conn = c; save(); drawConn(''); sync(); }); },
   copyCode: async () => {
